@@ -1632,22 +1632,34 @@ export abstract class Protocol<ContextT extends BaseContext> {
                 if (this._isAcceptedResultType(request.method, response.result)) {
                     if (!acceptExtensionResultTypes) {
                         const resultType = (response.result as { resultType: string }).resultType;
-                        reject(
-                            new SdkError(
-                                SdkErrorCode.UnsupportedResultType,
-                                `Unsupported result type '${resultType}' for ${request.method}: pass a result schema to request() to receive it`,
-                                { resultType, method: request.method }
-                            )
+                        const error = new SdkError(
+                            SdkErrorCode.UnsupportedResultType,
+                            `Unsupported result type '${resultType}' for ${request.method}: pass a result schema to request() to receive it`,
+                            { resultType, method: request.method }
                         );
+                        scope?.end({ type: 'failed', error });
+                        reject(error);
                         return;
                     }
-                    validateStandardSchema(resultSchema, response.result).then(parseResult => {
-                        if (parseResult.success) {
-                            resolve(parseResult.data);
-                        } else {
-                            reject(new SdkError(SdkErrorCode.InvalidResult, `Invalid result for ${request.method}: ${parseResult.error}`));
+                    validateStandardSchema(resultSchema, response.result).then(
+                        parseResult => {
+                            if (parseResult.success) {
+                                scope?.end({ type: 'result', result: response.result });
+                                resolve(parseResult.data);
+                            } else {
+                                const error = new SdkError(
+                                    SdkErrorCode.InvalidResult,
+                                    `Invalid result for ${request.method}: ${parseResult.error}`
+                                );
+                                scope?.end({ type: 'failed', error });
+                                reject(error);
+                            }
+                        },
+                        error => {
+                            scope?.end({ type: 'failed', error });
+                            reject(error);
                         }
-                    }, reject);
+                    );
                     return;
                 }
 

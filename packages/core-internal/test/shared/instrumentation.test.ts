@@ -244,6 +244,36 @@ describe('Protocol instrumentation', () => {
         expect(client.find('send', 'acme/echo')!.outcomes).toMatchObject([{ type: 'failed' }]);
     });
 
+    it('ends a request answered with an accepted extension result kind', async () => {
+        const client = recorder();
+        const { a, b } = await pair({ a: client.instrumentation });
+        b.setRequestHandler('acme/run', { params: z.object({}) }, () => ({ resultType: 'task', taskId: 't1' }) as never);
+        a.acceptResultType('acme/run', 'task');
+        const Task = z.object({ resultType: z.literal('task'), taskId: z.string() });
+
+        await expect(a.request({ method: 'acme/run', params: {} }, Task)).resolves.toEqual({ resultType: 'task', taskId: 't1' });
+        await expect(a.request({ method: 'acme/run', params: {} }, Ok)).rejects.toThrow('Invalid result');
+
+        const sent = client.scopes.filter(s => s.direction === 'send' && s.operation.method === 'acme/run');
+        expect(sent.map(s => s.outcomes)).toEqual([
+            [{ type: 'result', result: { resultType: 'task', taskId: 't1' } }],
+            [{ type: 'failed', error: expect.objectContaining({ message: expect.stringContaining('Invalid result') }) }]
+        ]);
+    });
+
+    it('ends a typed request refused for an extension result kind with failed', async () => {
+        const client = recorder();
+        const { a, b } = await pair({ a: client.instrumentation });
+        b.setRequestHandler('tools/call', () => ({ resultType: 'task', content: [] }) as never);
+        a.acceptResultType('tools/call', 'task');
+
+        await expect(a.request({ method: 'tools/call', params: { name: 'slow', arguments: {} } })).rejects.toThrow(
+            "Unsupported result type 'task'"
+        );
+
+        expect(client.find('send', 'tools/call')!.outcomes).toMatchObject([{ type: 'failed' }]);
+    });
+
     it('ends a failed send with failed', async () => {
         const client = recorder();
         const { a, ta } = await pair({ a: client.instrumentation });
